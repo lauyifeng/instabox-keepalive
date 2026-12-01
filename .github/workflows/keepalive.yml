@@ -1,0 +1,33 @@
+name: InstaBox Keepalive
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+permissions: {}
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Renew activity lease
+        env:
+          IBK: ${{ secrets.INSTABOX_API_KEY }}
+          MID: m_agrdb42z7kkrvzjqefv47fpfuu
+        run: |
+          set -u
+          API=https://api.instabox.sh
+          H="X-API-Key: $IBK"
+          hh=$(date -u +%H); mm=$(date -u +%M)
+          if [ "$hh" = "20" ] && [ "$mm" -lt 40 ]; then
+            curl -s -X DELETE -H "$H" "$API/v1/machines/$MID/activity-leases/keepalive" >/dev/null || true
+            echo "reset window: lease released"; exit 0
+          fi
+          M=$(curl -s -H "$H" "$API/v1/machines/$MID")
+          STATE=$(echo "$M" | jq -r '.state // .status // "unknown"')
+          AUTO=$(echo "$M" | jq -r '.autoSuspendedAt // empty')
+          CD=$(echo "$M" | jq -r '.cooldownUntil // empty')
+          echo "state=$STATE autoSuspendedAt=$AUTO cooldownUntil=$CD"
+          if [ "$STATE" = "running" ] || [ -n "$AUTO" ]; then
+            curl -s -X PUT -H "$H" -H "Content-Type: application/json" -d '{"ttlSeconds":3600}' "$API/v1/machines/$MID/activity-leases/keepalive" | head -c 300; echo; exit 0
+          fi
+          echo "not running and not auto-paused - leaving it alone"
